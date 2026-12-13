@@ -3,6 +3,8 @@ package layout
 import (
 	"math"
 	"sort"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/gregdotca/homelab-diagram-generator/internal/config"
 )
@@ -54,7 +56,77 @@ const (
 	serviceRowH   = 18
 	badgeSize     = 18
 	minGroupWidth = 260
+	IPLineH       = 14
 )
+
+// IPLines splits a card's IP label into the lines it's drawn on, and
+// reports whether the last line needs its own row above the badges.
+// The IP starts about 16px in from the card's left edge and each
+// character of the 10px monospace font is about 6px wide, so a label
+// wider than the card wraps at spaces. Each badge takes 16px from the
+// right, after a 6px margin, and a last line that would run under them
+// moves up a row.
+func IPLines(ip string, badgeCount int, cardW float64) ([]string, bool) {
+	if ip == "" {
+		return nil, false
+	}
+	maxChars := int((cardW - 16 - 8) / 6.0)
+	if maxChars < 1 {
+		maxChars = 1
+	}
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(ip) {
+		// a single word too long for the card, such as a full IPv6
+		// address, is split wherever it reaches the edge
+		if r := []rune(word); len(r) > maxChars {
+			if line != "" {
+				lines = append(lines, line)
+				line = ""
+			}
+			for len(r) > maxChars {
+				lines = append(lines, string(r[:maxChars]))
+				r = r[maxChars:]
+			}
+			word = string(r)
+		}
+		if line == "" {
+			line = word
+		} else if utf8.RuneCountInString(line)+1+utf8.RuneCountInString(word) <= maxChars {
+			line += " " + word
+		} else {
+			lines = append(lines, line)
+			line = word
+		}
+	}
+	if line != "" {
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return nil, false
+	}
+	ownLine := false
+	if badgeCount > 0 {
+		lastRight := 16 + float64(utf8.RuneCountInString(lines[len(lines)-1]))*6.0
+		badgeLeft := cardW - 6 - float64(badgeCount)*16
+		ownLine = lastRight+4 > badgeLeft
+	}
+	return lines, ownLine
+}
+
+// ipExtraRows is how many rows a card's IP label needs beyond the one
+// it always shares with the badges.
+func ipExtraRows(ip string, badgeCount int, cardW float64) int {
+	lines, ownLine := IPLines(ip, badgeCount, cardW)
+	if len(lines) == 0 {
+		return 0
+	}
+	extra := len(lines) - 1
+	if ownLine {
+		extra++
+	}
+	return extra
+}
 
 func Compute(cfg *config.Config) *Scene {
 	s := &Scene{
@@ -152,7 +224,7 @@ func Compute(cfg *config.Config) *Scene {
 
 			totalCardH := float64(cardHeight)
 			for _, dev := range g.Devices {
-				h := cardHeightFor(dev)
+				h := cardHeightFor(dev, cardW)
 				if h > totalCardH {
 					totalCardH = h
 				}
@@ -293,7 +365,7 @@ func Compute(cfg *config.Config) *Scene {
 
 					cardH := gm.totalCardH
 					if singleDevice {
-						cardH = cardHeightFor(dev)
+						cardH = cardHeightFor(dev, cardW)
 					}
 
 					pg.Cards = append(pg.Cards, PositionedCard{
@@ -395,7 +467,7 @@ func wrappedLineCount(text string, maxChars int) int {
 	}
 	lines := 1
 	lineLen := 0
-	for _, word := range splitWords(text) {
+	for _, word := range strings.Fields(text) {
 		wl := len(word)
 		if lineLen == 0 {
 			lineLen = wl
@@ -409,33 +481,16 @@ func wrappedLineCount(text string, maxChars int) int {
 	return lines
 }
 
-func splitWords(s string) []string {
-	var words []string
-	word := ""
-	for _, c := range s {
-		if c == ' ' || c == '\t' {
-			if word != "" {
-				words = append(words, word)
-				word = ""
-			}
-		} else {
-			word += string(c)
-		}
-	}
-	if word != "" {
-		words = append(words, word)
-	}
-	return words
-}
+func cardHeightFor(dev config.Device, cardW float64) float64 {
+	// available text width: cardW - vlanStripe(4) - pad(8) - icon(30) - gap(6) - rightPad(8),
+	// so 164px for the default 220px card: 23 label chars at 7.0px, 28 detail chars at 5.8px
+	textMaxW := cardW - 56
+	labelMaxChars := int(textMaxW / 7.0)
+	detailMaxChars := int(textMaxW / 5.8)
 
-func cardHeightFor(dev config.Device) float64 {
-	// available text width: cardW(220) - vlanStripe(4) - pad(8) - icon(30) - gap(6) - rightPad(8) ≈ 164px
-	// label chars: 164 / 7.0 ≈ 23, detail chars: 164 / 5.8 ≈ 28
-	labelMaxChars := 23
-	detailMaxChars := 28
-
+	// the label's lines are 14px apart, the details' 12px
+	extraLabelLines := wrappedLineCount(dev.Label, labelMaxChars) - 1
 	extraLines := 0
-	extraLines += wrappedLineCount(dev.Label, labelMaxChars) - 1
 	if dev.Hardware != "" {
 		extraLines += wrappedLineCount(dev.Hardware, detailMaxChars) - 1
 	}
@@ -446,9 +501,10 @@ func cardHeightFor(dev config.Device) float64 {
 		extraLines += wrappedLineCount(dev.Specs, detailMaxChars) - 1
 	}
 
-	h := cardHeight + extraLines*12
+	h := cardHeight + extraLabelLines*14 + extraLines*12
 	if len(dev.Services) > 0 {
 		h += len(dev.Services) * int(serviceRowH)
 	}
+	h += ipExtraRows(dev.IP, len(dev.Badges), cardW) * IPLineH
 	return float64(h)
 }

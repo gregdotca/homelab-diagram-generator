@@ -237,9 +237,17 @@ func writeCard(b *strings.Builder, card layout.PositionedCard, badges map[string
 		}
 	}
 
-	if card.IP != "" {
+	// IP lines sit at the bottom, wrapped if wider than the card, with
+	// the last line moved up a row if it would run under the badges
+	ipLines, ipOwnLine := layout.IPLines(card.IP, len(card.Badges), w)
+	ipY := y + h - 8 - float64(len(ipLines)-1)*layout.IPLineH
+	if ipOwnLine {
+		ipY -= layout.IPLineH
+	}
+	for _, line := range ipLines {
 		b.WriteString(fmt.Sprintf(`<text x="%.1f" y="%.1f" class="card-ip">%s</text>`,
-			contentX+4, y+h-8, esc(card.IP)))
+			contentX+4, ipY, esc(line)))
+		ipY += layout.IPLineH
 	}
 
 	// badges in bottom-right corner as colored circles with letters

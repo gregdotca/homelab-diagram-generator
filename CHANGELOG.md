@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-13
+
+### Fixed
+
+- A card's IP label no longer runs under its badges or past the card's
+  edge. A label wider than the card wraps at spaces (or mid-word, for
+  a word too long for one line), a last line too long to fit beside
+  the badges moves up a row, and the card grows to make room.
+- Card heights now follow `card_width` and allow for the full height
+  of wrapped device names, so text no longer overlaps on narrow cards
+  or below long names. `sample.svg` and the prebuilt `hdg` binary are
+  rebuilt with these fixes.
+
 ## 2026-11-11
 
 ### Changed
